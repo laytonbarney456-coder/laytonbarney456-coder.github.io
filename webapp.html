@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Canyon Snake | Layton Barney</title>
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            background: #241b17;
+            color: #fff1d9;
+            font: 1rem/1.5 system-ui, sans-serif;
+        }
+
+        main {
+            width: min(100% - 2rem, 36rem);
+            margin: 2rem auto;
+        }
+
+        a { color: #ffbd87; }
+        h1 { margin: .4rem 0; font: bold clamp(2.5rem, 9vw, 4rem)/1 Georgia, serif; }
+        p { margin: .7rem 0; }
+
+        .scores, .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .6rem 1.5rem;
+            align-items: center;
+        }
+
+        .scores { margin-block: 1.2rem .5rem; }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            border: 2px solid #c88358;
+            border-radius: .65rem;
+            background: #422b21;
+        }
+
+        button {
+            min-height: 2.75rem;
+            padding: .4rem .85rem;
+            border: 1px solid #e7aa7c;
+            border-radius: .4rem;
+            background: #513529;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        button:hover:not(:disabled) { background: #694737; }
+        button:disabled { opacity: .55; cursor: default; }
+        :focus-visible { outline: 3px solid #f7d47b; outline-offset: 3px; }
+
+        #start { background: #f0ac7b; color: #241b17; font-weight: bold; }
+        #start:hover { background: #ffc49b; }
+
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(3, 2.9rem);
+            gap: .35rem;
+            margin-top: 1rem;
+        }
+
+        .controls button:first-child { grid-column: 2; }
+        .controls button:nth-child(2) { grid-column: 1; }
+        #status { min-height: 1.5em; color: #ffce9e; }
+    </style>
+</head>
+<body>
+    <main>
+        <a href="fromscratch.html">← Back to Exploring Zion</a>
+        <h1>Canyon Snake</h1>
+        <p>Collect golden trail markers and steer around sandstone boulders. Every third marker advances the stage, adding a boulder when there’s room and increasing speed up to a limit.</p>
+
+        <div class="scores">
+            <span>Markers <strong id="score">0</strong></span>
+            <span>Best <strong id="best">0</strong></span>
+            <span>Stage <strong id="stage">1</strong></span>
+        </div>
+
+        <canvas id="board" width="480" height="480" role="img"
+                aria-label="Canyon Snake game board" aria-describedby="instructions">
+            This game requires canvas support.
+        </canvas>
+
+        <p id="status" role="status">Ready to play.</p>
+        <div class="actions">
+            <button id="start" type="button">Start game</button>
+            <button id="pause" type="button" disabled>Pause</button>
+        </div>
+
+        <p id="instructions">Turn with the arrow keys, WASD, or the buttons below. Press Space to pause or resume during play.</p>
+        <div class="controls" role="group" aria-label="Steering controls">
+            <button type="button" data-direction="up" aria-label="Turn up">↑</button>
+            <button type="button" data-direction="left" aria-label="Turn left">←</button>
+            <button type="button" data-direction="down" aria-label="Turn down">↓</button>
+            <button type="button" data-direction="right" aria-label="Turn right">→</button>
+        </div>
+    </main>
+
+    <script>
+        const board = document.querySelector("#board");
+        const context = board.getContext("2d");
+        const scoreDisplay = document.querySelector("#score");
+        const bestDisplay = document.querySelector("#best");
+        const stageDisplay = document.querySelector("#stage");
+        const status = document.querySelector("#status");
+        const startButton = document.querySelector("#start");
+        const pauseButton = document.querySelector("#pause");
+
+        const size = 20;
+        const cell = board.width / size;
+        const storageKey = "canyon-snake-best";
+        const directions = {
+            up: { x: 0, y: -1 },
+            down: { x: 0, y: 1 },
+            left: { x: -1, y: 0 },
+            right: { x: 1, y: 0 }
+        };
+        const keys = new Map([
+            ["arrowup", "up"], ["w", "up"], ["arrowdown", "down"], ["s", "down"],
+            ["arrowleft", "left"], ["a", "left"], ["arrowright", "right"], ["d", "right"]
+        ]);
+
+        let snake, boulders, marker, direction, nextDirection, score, stage;
+        let best = 0;
+        let timer;
+        let state = "ready";
+
+        try {
+            best = Number(localStorage.getItem(storageKey)) || 0;
+        } catch {
+            // Keep the best score for this session when storage is unavailable.
+        }
+        bestDisplay.textContent = best;
+
+        function sameCell(first, second) {
+            return first.x === second.x && first.y === second.y;
+        }
+
+        function randomOpenCell(occupied) {
+            const open = [];
+            for (let y = 0; y < size; y++) {
+                for (let x = 0; x < size; x++) {
+                    const point = { x, y };
+                    if (!occupied.some(item => sameCell(item, point))) open.push(point);
+                }
+            }
+            return open[Math.floor(Math.random() * open.length)];
+        }
+
+        function resetBoard() {
+            snake = [{ x: 6, y: 10 }, { x: 5, y: 10 }, { x: 4, y: 10 }];
+            boulders = [{ x: 5, y: 5 }, { x: 14, y: 6 }, { x: 13, y: 14 }];
+            marker = { x: 11, y: 10 };
+            direction = directions.right;
+            nextDirection = direction;
+            score = 0;
+            stage = 1;
+            scoreDisplay.textContent = score;
+            stageDisplay.textContent = stage;
+            draw();
+        }
+
+        function draw() {
+            for (let y = 0; y < size; y++) {
+                for (let x = 0; x < size; x++) {
+                    context.fillStyle = (x + y) % 2 ? "#4a3025" : "#422b21";
+                    context.fillRect(x * cell, y * cell, cell, cell);
+                }
+            }
+
+            for (const rock of boulders) {
+                const x = rock.x * cell;
+                const y = rock.y * cell;
+                context.fillStyle = "#dc8760";
+                context.beginPath();
+                context.moveTo(x + 2, y + 18);
+                context.lineTo(x + 7, y + 5);
+                context.lineTo(x + 17, y + 3);
+                context.lineTo(x + 22, y + 14);
+                context.lineTo(x + 18, y + 21);
+                context.closePath();
+                context.fill();
+            }
+
+            snake.forEach((segment, index) => {
+                context.fillStyle = index === 0 ? "#e2f2a3" : "#a4c478";
+                context.fillRect(segment.x * cell + 2, segment.y * cell + 2, cell - 4, cell - 4);
+            });
+
+            if (marker) {
+                const x = (marker.x + .5) * cell;
+                const y = (marker.y + .5) * cell;
+                context.fillStyle = "#ffcb60";
+                context.beginPath();
+                context.moveTo(x, y - 9);
+                context.lineTo(x + 9, y);
+                context.lineTo(x, y + 9);
+                context.lineTo(x - 9, y);
+                context.closePath();
+                context.fill();
+            }
+        }
+
+        function scheduleMove() {
+            timer = setTimeout(move, Math.max(75, 175 - (stage - 1) * 15));
+        }
+
+        function finish(message) {
+            state = "finished";
+            status.textContent = message;
+            pauseButton.disabled = true;
+        }
+
+        function move() {
+            if (state !== "running") return;
+
+            direction = nextDirection;
+            const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+            const collecting = sameCell(head, marker);
+            // The tail moves away this turn unless the snake grows.
+            const body = collecting ? snake : snake.slice(0, -1);
+
+            if (head.x < 0 || head.y < 0 || head.x >= size || head.y >= size) {
+                finish("You hit the canyon wall. Play again?");
+                return;
+            }
+            if (boulders.some(rock => sameCell(rock, head))) {
+                finish("You hit a sandstone boulder. Play again?");
+                return;
+            }
+            if (body.some(segment => sameCell(segment, head))) {
+                finish("You ran into your tail. Play again?");
+                return;
+            }
+
+            snake.unshift(head);
+            if (collecting) {
+                collectMarker();
+            } else {
+                snake.pop();
+            }
+
+            draw();
+            if (state === "running") scheduleMove();
+        }
+
+        function collectMarker() {
+            score++;
+            scoreDisplay.textContent = score;
+            if (score > best) {
+                best = score;
+                bestDisplay.textContent = best;
+                try {
+                    localStorage.setItem(storageKey, best);
+                } catch {
+                    // The visible best score still works for this session.
+                }
+            }
+
+            marker = randomOpenCell([...snake, ...boulders]);
+            if (!marker) {
+                finish("You filled the canyon. You win!");
+                return;
+            }
+
+            if (score % 3 === 0) {
+                stage++;
+                stageDisplay.textContent = stage;
+                status.textContent = "Stage " + stage + ".";
+                const ahead = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+                const rock = randomOpenCell([...snake, ...boulders, marker, ahead]);
+                if (rock) {
+                    boulders.push(rock);
+                    status.textContent += " A new boulder appeared.";
+                }
+            }
+        }
+
+        function steer(newDirection) {
+            if (state !== "running") return;
+            const reversing = newDirection.x === -direction.x && newDirection.y === -direction.y;
+            if (!reversing) nextDirection = newDirection;
+        }
+
+        function togglePause() {
+            if (state === "running") {
+                clearTimeout(timer);
+                state = "paused";
+                pauseButton.textContent = "Resume";
+                status.textContent = "Paused.";
+            } else if (state === "paused") {
+                state = "running";
+                pauseButton.textContent = "Pause";
+                status.textContent = "Back on the trail.";
+                scheduleMove();
+            }
+        }
+
+        startButton.addEventListener("click", () => {
+            clearTimeout(timer);
+            resetBoard();
+            state = "running";
+            startButton.textContent = "Restart game";
+            pauseButton.textContent = "Pause";
+            pauseButton.disabled = false;
+            status.textContent = "Follow the golden trail markers.";
+            scheduleMove();
+        });
+
+        pauseButton.addEventListener("click", togglePause);
+
+        document.querySelectorAll("[data-direction]").forEach(button => {
+            button.addEventListener("click", () => steer(directions[button.dataset.direction]));
+        });
+
+        document.addEventListener("keydown", event => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (state !== "running" && state !== "paused") return;
+            const name = keys.get(event.key.toLowerCase());
+            if (name) {
+                event.preventDefault();
+                steer(directions[name]);
+            } else if (event.code === "Space" && !event.target.closest("button, a")) {
+                event.preventDefault();
+                if (!event.repeat) togglePause();
+            }
+        });
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden && state === "running") togglePause();
+        });
+
+        resetBoard();
+    </script>
+</body>
+</html>
